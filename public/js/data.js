@@ -82,7 +82,14 @@ const DataStore = (() => {
     });
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
-      throw new Error(body.error || res.statusText);
+      // Signed out (here or in any module) or another person signed in on this
+      // browser: js/session.js decides where to go (sign-in page / fresh session)
+      // (not for a wrong password on the sign-in form)
+      if (res.status === 401 && path !== '/auth/login' && window.IPMCS_SESSION) window.IPMCS_SESSION.recheck();
+      const err = new Error(body.error || res.statusText);
+      err.status = res.status;
+      err.body = body;
+      throw err;
     }
     if (res.status === 204) return null;
     return res.json();
@@ -117,17 +124,22 @@ const DataStore = (() => {
       method: 'POST',
       body: JSON.stringify({ empId, password }),
     });
+    clearSession();
     return acceptLogin(result);
   }
 
   // Already signed in to ePULSE / MRCS / SSMS on this host (eil_sso cookie) —
-  // no password needed. Resolves false when not signed in anywhere.
+  // no password needed. Resolves false when not signed in anywhere; signed in
+  // but not allowed in (403 — not on any IPMCS team) rejects with that message.
   async function ssoLogin() {
     try {
       const result = await apiFetch('/auth/sso', { method: 'POST' });
+      clearSession();   // a session left in this tab may be another person's
       acceptLogin(result);
       return true;
     } catch (err) {
+      clearSession();   // not signed in / not allowed: a session left in this tab must not be used
+      if (err.status === 403) throw err;
       return false;
     }
   }
@@ -142,6 +154,7 @@ const DataStore = (() => {
     if (result.needsSelection) {
       sessionStorage.setItem('ipmcs_pending_assignment', JSON.stringify({
         preAuthToken: result.preAuthToken,
+        empId: result.empId,
         assignments: result.assignments,
         name: result.name,
       }));

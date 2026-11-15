@@ -18,6 +18,16 @@ async function login(req, res) {
   const employee = await authService.verifyCredentials(empId, password);
   if (!employee) throw new HttpError(401, 'Invalid employee ID or password');
 
+  // Never silently replace another person signed in on this browser (gateway or any
+  // module): they must sign out first.
+  const current = sso.currentUserId(req);
+  if (current && current.toUpperCase() !== String(employee.empId).toUpperCase()) {
+    return res.status(409).json({
+      signedInAs: current,
+      error: `${current} is signed in on this browser. Sign out first, then sign in as ${String(employee.empId).toUpperCase()}.`,
+    });
+  }
+
   // Logging in here also signs in to ePULSE / MRCS / SSMS (same host)
   sso.setCookie(res, employee.empId);
   await startSession(employee, res);
@@ -57,7 +67,7 @@ async function startSession(employee, res) {
       role: null,
       assignments,
     });
-    return res.json({ needsSelection: true, preAuthToken, name: employee.name, assignments });
+    return res.json({ needsSelection: true, preAuthToken, empId: employee.empId, name: employee.name, assignments });
   }
 
   const chosen = assignments[0];
@@ -82,6 +92,11 @@ async function selectAssignment(req, res) {
   } catch (err) {
     throw new HttpError(401, 'Selection expired — please log in again');
   }
+  // The job choice belongs to whoever is signed in NOW (shared cookie)
+  const signedIn = sso.currentUserId(req);
+  if (!signedIn || signedIn.toUpperCase() !== String(payload.empId).toUpperCase()) {
+    throw new HttpError(401, 'You were signed out, or another person signed in on this browser — sign in again');
+  }
 
   const match = payload.assignments.find((a) => a.jobNo === jobNo && a.unitNo === unitNo);
   if (!match) throw new HttpError(400, 'That job/unit is not assigned to this user');
@@ -101,10 +116,17 @@ function me(req, res) {
   res.json({ user: req.user });
 }
 
+// Who is signed in on this browser right now (shared eil_sso cookie) — the pages
+// compare it with their own session on load and whenever the tab is shown again
+function whoami(req, res) {
+  res.set('Cache-Control', 'no-store');
+  res.json({ empId: sso.currentUserId(req) || null });
+}
+
 // Units the user can switch between on the session's job (live from PC-2)
 async function units(req, res) {
   if (!req.user.jobNo) return res.json([]);
   res.json(await authService.getUnitsForJob(req.user.empId, req.user.jobNo));
 }
 
-module.exports = { login, ssoLogin, logout, selectAssignment, me, units };
+module.exports = { login, ssoLogin, logout, selectAssignment, me, whoami, units };
