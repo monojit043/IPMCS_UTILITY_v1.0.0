@@ -26,6 +26,9 @@ main(async () => {
   const lastFile = path.join(outBase, 'last_release.json');
   const last = fs.existsSync(lastFile) ? JSON.parse(fs.readFileSync(lastFile, 'utf8')) : null;
   const withModules = process.argv.includes('--with-modules') || !last || last.lockHash !== lockHash;
+  // dev and office differ only in .env: new code must not name this PC's hosts, drives or databases
+  if (last && last.commit) console.log(require('./dev-name-check')({ root: ROOT, base: last.commit }));
+  else console.log('dev-name-check skipped: first package of this module (no last_release.json)');
 
   const version = `${mod.name}_${stamp()}_${commit}${withModules ? '_full' : ''}`;
   const staging = path.join(outBase, version);
